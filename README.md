@@ -7,7 +7,7 @@ This project extracts structured JSON from Kessler Industrietechnik GmbH invoice
 
 ## Setup
 
-The project uses Python 3.14.0. The requirements installed successfully into a new `.venv`. A test from a fresh clone has not been run yet.
+The project uses Python 3.14.0. The requirements installed successfully into a new `.venv`. A fresh-clone test was run: requirements were installed into a new `.venv`, pytest passed, INV-01 to INV-05 were extracted, and the validator reported 2 failing checks. `git status` was clean afterwards.
 
 ```bash
 python -m venv .venv
