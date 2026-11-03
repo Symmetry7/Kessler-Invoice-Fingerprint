@@ -14,19 +14,21 @@ def parse(pdf):
     first = pages[0]
     all_rows = [row for rows in pages for row in rows]
 
-    supplier_name, buyer_lines = read_address_window(first)
+    doc_type = read_document_type(first)
+    supplier_name, buyer_lines = read_address_window(first, doc_type)
     postal_index = next(i for i, line in enumerate(buyer_lines) if re.match(r"\d{5} ", line))
     postal_code, city = buyer_lines[postal_index].split(" ", 1)
 
     net_by_rate, vat_by_rate = read_totals_by_rate(all_rows)
-    gross_words = value_after(all_rows, anchors.GROSS)
-    # shortcut: currency is checked on the gross row as printed on INV-01, recheck for other documents
+    gross_label = anchors.GROSS[doc_type]
+    gross_words = value_after(all_rows, gross_label)
+    # shortcut: currency is checked on the gross row as printed on INV-01 and INV-03, recheck for other documents
     if anchors.CURRENCY not in gross_words:
-        raise ValueError(f"currency not found on the {anchors.GROSS} row: {gross_words}")
+        raise ValueError(f"currency not found on the {gross_label} row: {gross_words}")
 
     return {
-        "document_type": read_document_type(first),
-        "document_number": value_after(first, anchors.DOCUMENT_NUMBER)[0],
+        "document_type": doc_type,
+        "document_number": value_after(first, anchors.DOCUMENT_NUMBER[doc_type])[0],
         "document_date": parse_de_date(value_after(first, anchors.DOCUMENT_DATE)[0]),
         "service_date": optional_date(first, anchors.SERVICE_DATE),
         "due_date": optional_date(all_rows, anchors.DUE),
@@ -44,7 +46,9 @@ def parse(pdf):
         },
         "order_reference": optional_value(first, anchors.ORDER_REFERENCE),
         "delivery_note_number": optional_value(first, anchors.DELIVERY_NOTE),
-        "referenced_invoice": None,
+        # The first word drops the printed "v. <date>" after the invoice number.
+        "referenced_invoice": (optional_value(first, anchors.REFERENCED_INVOICE)
+                               if doc_type == "credit_note" else None),
         "line_items": [item for rows in pages for item in read_line_items(rows)],
         "totals": {
             "net_by_vat_rate": net_by_rate,
@@ -92,17 +96,19 @@ def optional_date(rows, label):
 # --- header area ----------------------------------------------------------
 
 def read_document_type(rows):
-    if find_label(rows, anchors.TITLE_INVOICE)[0]:
-        return "invoice"
-    raise ValueError("document title not found")
+    """'invoice' or 'credit_note' from the printed title. Exactly one title must be printed."""
+    found = [doc_type for doc_type, title in anchors.TITLE.items() if find_label(rows, title)[0]]
+    if len(found) != 1:
+        raise ValueError(f"expected exactly one document title, found: {found}")
+    return found[0]
 
 
-def read_address_window(rows):
+def read_address_window(rows, doc_type):
     """Return (supplier name, buyer lines) from the address window left of the label column.
     The window starts at the return-address line and ends at the document title."""
-    label_row, label_index = find_label(rows, anchors.DOCUMENT_NUMBER)
+    label_row, label_index = find_label(rows, anchors.DOCUMENT_NUMBER[doc_type])
     label_x = label_row[label_index]["x0"]
-    title_row, _ = find_label(rows, anchors.TITLE_INVOICE)
+    title_row, _ = find_label(rows, anchors.TITLE[doc_type])
 
     lines = []
     for row in rows[rows.index(label_row):rows.index(title_row)]:
@@ -129,10 +135,14 @@ def read_line_items(rows):
         if row[0]["text"] == anchors.NET:
             break
         cells = split_into_columns(row, columns)
-        if not cells.get("position", "").isdigit():
-            # shortcut: continuation, discount and carry-over rows are not handled yet (none in INV-01)
+        if cells.get("position", "").isdigit():
+            items.append(make_item(cells))
+        elif list(cells) == ["description"] and items:
+            # Note line under an item (batch, reason, reference): belongs to that item's description.
+            items[-1]["description"] += " " + cells["description"]
+        else:
+            # shortcut: discount and carry-over rows are not handled yet (none in INV-01 or INV-03)
             raise ValueError(f"unexpected row in line-item table: {row_text(row)}")
-        items.append(make_item(cells))
     return items
 
 

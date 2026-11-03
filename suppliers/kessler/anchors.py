@@ -1,7 +1,9 @@
-"""Labels exactly as printed on Kessler documents."""
+"""Labels exactly as printed on Kessler documents.
+Labels that differ between invoices and credit notes are dicts keyed by document_type."""
 
 # Header block
-DOCUMENT_NUMBER = "Rechnungs-Nr."
+DOCUMENT_NUMBER = {"invoice": "Rechnungs-Nr.", "credit_note": "Gutschrift-Nr."}
+REFERENCED_INVOICE = "Bezug Rechnung"
 DOCUMENT_DATE = "Datum"
 CUSTOMER_NUMBER = "Kunden-Nr."
 ORDER_REFERENCE = "Ihre Bestellung"
@@ -12,7 +14,7 @@ SERVICE_DATE = "Leistungsdatum"
 SENDER_SEPARATOR = "·"
 
 # Title
-TITLE_INVOICE = "RECHNUNG"
+TITLE = {"invoice": "RECHNUNG", "credit_note": "GUTSCHRIFT"}
 
 # Line-item table
 TABLE_HEADER = "Pos."
@@ -20,7 +22,7 @@ TABLE_HEADER = "Pos."
 # Totals
 NET = "Nettobetrag"
 VAT = "zzgl."
-GROSS = "Rechnungsbetrag"
+GROSS = {"invoice": "Rechnungsbetrag", "credit_note": "Gutschriftsbetrag"}
 CURRENCY = "EUR"
 
 # Payment terms
