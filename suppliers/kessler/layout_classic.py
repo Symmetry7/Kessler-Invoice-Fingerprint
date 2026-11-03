@@ -1,6 +1,7 @@
 """Classic Kessler layout: labelled header block on the right, address window on the left,
 one table row per item, per-rate totals below the table."""
 import re
+from datetime import date, timedelta
 
 from core.dates import parse_de_date
 from core.numbers import parse_de_number
@@ -19,6 +20,7 @@ def parse(pdf):
     postal_index = next(i for i, line in enumerate(buyer_lines) if re.match(r"\d{5} ", line))
     postal_code, city = buyer_lines[postal_index].split(" ", 1)
 
+    document_date = parse_de_date(value_after(first, anchors.DOCUMENT_DATE)[0])
     net_by_rate, vat_by_rate = read_totals_by_rate(all_rows)
     gross_label = anchors.GROSS[doc_type]
     gross_words = value_after(all_rows, gross_label)
@@ -29,7 +31,7 @@ def parse(pdf):
     return {
         "document_type": doc_type,
         "document_number": value_after(first, anchors.DOCUMENT_NUMBER[doc_type])[0],
-        "document_date": parse_de_date(value_after(first, anchors.DOCUMENT_DATE)[0]),
+        "document_date": document_date,
         "service_date": optional_date(first, anchors.SERVICE_DATE),
         "due_date": optional_date(all_rows, anchors.DUE),
         "currency": anchors.CURRENCY,
@@ -58,7 +60,7 @@ def parse(pdf):
             "vat_total": round(sum(vat_by_rate.values()), 2),
             "gross_total": parse_de_number(gross_words[0]),
         },
-        "cash_discount": read_cash_discount(all_rows),
+        "cash_discount": read_cash_discount(all_rows, document_date),
     }
 
 
@@ -200,19 +202,26 @@ def read_totals_by_rate(rows):
     return net, vat
 
 
-SKONTO_PATTERN = re.compile(r"bis (\d{2}\.\d{2}\.\d{4}) .*?([\d,]+) % Skonto \(= ([\d.,]+)")
+SKONTO_UNTIL_DATE = re.compile(r"bis (\d{2}\.\d{2}\.\d{4}) .*?([\d,]+) % Skonto \(= ([\d.,]+)")
+SKONTO_WITHIN_DAYS = re.compile(r"innerhalb von (\d+) Tagen ab Rechnungsdatum ([\d,]+) % Skonto \(= ([\d.,]+)")
 
 
-def read_cash_discount(rows):
+def read_cash_discount(rows, document_date):
+    """Skonto terms. The deadline is printed either as a date or as days after document_date."""
     row, _ = find_label(rows, anchors.SKONTO)
     if row is None:
         return None
-    match = SKONTO_PATTERN.search(row_text(row))
-    if not match:
-        raise ValueError(f"Skonto row not understood: {row_text(row)}")
-    until, percent, amount = match.groups()
+    text = row_text(row)
+    if match := SKONTO_UNTIL_DATE.search(text):
+        until, percent, amount = match.groups()
+        until = parse_de_date(until)
+    elif match := SKONTO_WITHIN_DAYS.search(text):
+        days, percent, amount = match.groups()
+        until = (date.fromisoformat(document_date) + timedelta(days=int(days))).isoformat()
+    else:
+        raise ValueError(f"Skonto row not understood: {text}")
     return {
         "percent": parse_de_number(percent),
-        "until": parse_de_date(until),
+        "until": until,
         "amount": parse_de_number(amount),
     }
