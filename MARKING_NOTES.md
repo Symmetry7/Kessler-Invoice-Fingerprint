@@ -1,80 +1,90 @@
 # Marking notes
 
-> Template: fill this in yourself after the code works, based on what your code actually does. Then delete this line.
-
 For each field: how it is located, why that is robust, and what would break it.
+
+There are two parsers, `suppliers/kessler/layout_classic.py` (INV-01 to INV-04) and `suppliers/kessler/layout_2026.py` (INV-05). `suppliers/kessler/detect.py` chooses between them. Both parsers read words with coordinates through `core.pdf_words.page_rows`, which groups words into rows (`ROW_TOLERANCE = 3`) using `x_tolerance=1.5`. Most header fields use `value_after(rows, label)`, which returns the words to the right of an exact label on the label's row. Printed labels are kept in `suppliers/kessler/anchors.py`.
+
+Where the layouts differ, a cell gives **Classic:** and then **2026:**.
 
 ## Header fields
 
 | Field | How it is located | Why that is robust | What would break it |
 |---|---|---|---|
-| `document_type` | | | |
-| `document_number` | | | |
-| `document_date` | | | |
-| `service_date` | | | |
-| `due_date` | | | |
-| `currency` | | | |
+| `document_type` | **Classic:** `read_document_type` looks for exactly one title on page 1: `RECHNUNG` gives `invoice`, `GUTSCHRIFT` gives `credit_note`. Finding neither or both raises an error. **2026:** a row whose complete text is `Rechnung` must be printed. The type is always `invoice`. | Each layout prints its title on a separate line. The classic layout also requires exactly one match, so an uncertain document causes an error and is not guessed. | **Classic:** the word `RECHNUNG` printed elsewhere on page 1 of a credit note, such as in a note, would match both titles and raise an error. **2026:** a 2026-layout credit note raises `document title 'Rechnung' not found`, because that layout supports invoices only. |
+| `document_number` | **Classic:** the first word after `Rechnungs-Nr.` or `Gutschrift-Nr.` on page 1. The label depends on `document_type`. **2026:** the first word after `Rechnung Nr.` (`2026-R-00117`). | The value is read from the label's row and to its right. Pages 2 and 3 of INV-02 repeat the label, so the classic parser reads it from page 1 only. `test_inv02_repeated_labels_cannot_overwrite_values` covers this. | A number printed with internal spaces, such as `RE 2026 10418`, would be split into words, and only `RE` would be kept. |
+| `document_date` | **Classic:** the first word after `Datum` on page 1, parsed by `core.dates.parse_de_date` (`06.10.2026`). **2026:** the three words after `Rechnungsdatum`, parsed by `parse_de_long_date` (`19. Oktober 2026`). | `Datum` is matched as a whole word, so `Leistungsdatum` does not match. In the 2026 layout, the logo text on the same row (`Industrietechnik GmbH · seit 1987`) comes after the first three words and is ignored. An invalid date raises an error. | **2026:** a numeric date such as `19.10.2026` gives only one word, so `parse_de_long_date` raises an error. **Classic:** a separate word `Datum` higher on page 1 would be found first. |
+| `service_date` | **Classic:** `optional_date(first, "Leistungsdatum")`. The value is `null` when the label is not printed, as in INV-03. **2026:** the three words after `Lieferdatum`, parsed as a long date. | When the label is not printed, the value is `null`, as the schema allows. A printed value that cannot be parsed raises an error and is never replaced with `null`. | **2026:** the label is required. A 2026 document without `Lieferdatum` raises `label not found` instead of returning `null`. |
+| `due_date` | **Classic:** `optional_date(all_rows, "Zahlbar bis")` (`Zahlbar bis 05.11.2026 ohne Abzug.`). All pages are searched because INV-02 and INV-04 print payment terms on their last page. **2026:** the regex `\(bis (\d{1,2}\. \S+ \d{4})\)` on the `Zahlungsziel:` row (`(bis 18. November 2026)`). The value is `null` if that row is missing. | Only a date that is printed is used. The parser does not calculate one from `30 Tage netto`. An unrecognised `Zahlungsziel:` row raises an error. | **2026:** a term without the `(bis …)` date, such as `30 Tage netto.`, raises `payment terms not understood`. **Classic:** a term without a date after `Zahlbar bis` would reach `parse_de_date` and raise an error. |
+| `currency` | **Classic:** the word `EUR` must be on the `Rechnungsbetrag` or `Gutschriftsbetrag` row, and `anchors.CURRENCY` is written to the output. **2026:** `euro_amount` requires the last word of the `Gesamtbetrag` row to be `€`, and the output is `"EUR"`. | The output value is fixed because the schema allows only `EUR`. The check still requires the printed currency, so a document with no currency marker causes an error. | A document in another currency raises an error instead of producing output. The code comment in `layout_classic.parse` marks the gross-row-only check as a shortcut. |
 
 ## Supplier
 
 | Field | How it is located | Why that is robust | What would break it |
 |---|---|---|---|
-| `supplier.name` | | | |
-| `supplier.vat_id` | | | |
+| `supplier.name` | **Classic:** `read_address_window` collects the words left of the `Rechnungs-Nr.` or `Gutschrift-Nr.` label column, from the label's row down to the title. The return-address line is the first line that contains `·`. The name is the text before the first `·`. **2026:** the return-address row is the last row above the `Rechnung` title that contains `·`. The text right of the window's left edge is used, and the name is the part before the first `·`. | The name comes from the printed return-address line (`Kessler Industrietechnik GmbH · Gewerbestraße 14 · 73760 Ostfildern`), not from the logo, and it is not fixed in code. | **Classic:** a `·` on an earlier line in the window would be taken as the sender line. **2026:** a buyer address line containing `·` would become the "last row with `·`". |
+| `supplier.vat_id` | The first word after `USt-IdNr.` in the footer, searched on all pages, with spaces removed. | The footer is the same on every page, and the test checks that it repeats with the same value (`DE287364519`). V5 checks the format separately. | A VAT ID printed with spaces (`DE 287 364 519`) is split into separate words, so only `DE` would be kept. The `.replace(" ", "")` call cannot repair this. |
 
 ## Buyer
 
 | Field | How it is located | Why that is robust | What would break it |
 |---|---|---|---|
-| `buyer.name` | | | |
-| `buyer.street` | | | |
-| `buyer.postal_code` | | | |
-| `buyer.city` | | | |
-| `buyer.customer_number` | | | |
+| `buyer.name` | The first buyer line in the address window, after the return-address line (`Rheinwerk Anlagenbau AG`). | The company name is the first line by convention. The department or attention line (`Abt. Kreditorenbuchhaltung` in the classic layout, `z. Hd. Kreditorenbuchhaltung` in the 2026 layout) is never used, because only the first line and the lines next to the postal-code line are read. | A company name printed on two lines would be truncated to the first line. An attention line printed above the company name would be taken as the name. |
+| `buyer.street` | The line directly above the first line that matches `\d{5} ` (five digits and a space). | The fields are located from the postal-code line, so extra lines between the name and the street are ignored. | A street printed below the city, or a P.O. box line between the street and the city, would give the wrong line. |
+| `buyer.postal_code` | The first word of the first line that matches `\d{5} `. | German postal codes always have five digits. The country line `DEUTSCHLAND` in the 2026 layout comes after this line and is skipped. | A four-digit Austrian or Swiss postal code matches no line, so `next()` raises `StopIteration`. |
+| `buyer.city` | The rest of the postal-code line after the first space (`Duisburg`). | The city is read from the same line as the postal code. | A city and district on separate lines would give only the first line's text. |
+| `buyer.customer_number` | **Classic:** the first word after `Kunden-Nr.` on page 1. **2026:** the first word after `Kundennummer`. | Exact label, value on the same row. | A renamed label (`Kd.-Nr.`) raises `label not found`, and `anchors.py` would need a change. |
 
 ## References
 
 | Field | How it is located | Why that is robust | What would break it |
 |---|---|---|---|
-| `order_reference` | | | |
-| `delivery_note_number` | | | |
-| `referenced_invoice` | | | |
+| `order_reference` | **Classic:** `optional_value(first, "Ihre Bestellung")`, the first word only. This removes the printed `vom 22.09.2026`. **2026:** the first word after `Bestellnummer`. | Taking the first word implements the schema rule that the order number is kept without `vom <date>`. | An order number printed with a space (`4500 093317`) would be truncated. **2026:** the label is required, so a missing `Bestellnummer` raises an error instead of returning `null`. |
+| `delivery_note_number` | **Classic:** `optional_value(first, "Lieferschein-Nr.")`. **2026:** the first word after `Lieferschein`. | The label is searched on page 1 only, so `LS-58733` in an INV-03 note line has no effect. The note label is `Lieferung`, not `Lieferschein-Nr.`. | **2026:** a separate word `Lieferschein` printed above the header block would be found first. |
+| `referenced_invoice` | **Classic:** for credit notes only, the first word after `Bezug Rechnung` (`RE-2026-10133`). This removes the printed `v. 15.09.2026`. For invoices, the value is `null`. **2026:** always `null`. | The value is read only when `document_type` is `credit_note`, as the schema requires. | A credit note that prints the reference under another label, such as `zu Rechnung`, would give `null` without an error. |
 
 ## Line items
 
+The table header row is found with `find_label(rows, "Pos.")` in the classic layout or `"Pos"` in the 2026 layout. It is found again on every page. Each column starts at its header word's `x0` and ends at the next header word's `x0`. `split_into_columns` assigns a word to the column that contains the word's centre. The header label mapping is in `suppliers/kessler/columns.py` (`HEADER_FIELDS` and `HEADER_FIELDS_2026`). A row is an item when its `position` cell contains only digits. A row with words only in the description column is a note line and is appended to the previous item's `description`. **Classic:** the table ends at `Nettobetrag` or at `Übertrag` (but not `Übertrag von …`). An `Übertrag von Seite N` row is skipped only if it is directly below the header. **2026:** the table ends at `Summe netto`. A row starting with `abzgl.` is a discount row. Any other row raises `unexpected row in line-item table`.
+
 | Field | How it is located | Why that is robust | What would break it |
 |---|---|---|---|
-| `line_items[].position` | | | |
-| `line_items[].article_number` | | | |
-| `line_items[].description` | | | |
-| `line_items[].quantity` | | | |
-| `line_items[].unit` | | | |
-| `line_items[].unit_price` | | | |
-| `line_items[].price_unit` | | | |
-| `line_items[].discount_percent` | | | |
-| `line_items[].line_total` | | | |
-| `line_items[].vat_rate` | | | |
+| `line_items[].position` | The `Pos.` or `Pos` cell, converted with `int()`. `001` becomes `1`. | The digits-only test separates items from notes, carry-over rows and discount rows. | A position printed with a suffix, such as `10a`, is not digits-only. The row would raise `unexpected row` instead of creating an item. |
+| `line_items[].article_number` | **Classic:** the `Art.-Nr.` cell. **2026:** the `Artikel` cell. | Columns come from each page's header, so a column that moves between documents is still found. | An article number wide enough for its centre to cross the next header's `x0` would be placed in the description column. |
+| `line_items[].description` | **Classic:** the `Bezeichnung` cell plus every following note line, joined with single spaces. **2026:** the `Beschreibung` cell plus note lines. Discount rows are not appended. | Note lines are identified by position: all of their words are in the description column. Numbers in a note (`Pos. 12`, `11.09.2026`, `M18x1,5`) therefore do not start an item. | A note at the top of a page, with no item above it on that page, raises `note line with no item above it on this page`. A note with a word extending into the `Menge` column raises `unexpected row`. |
+| `line_items[].quantity` | The `Menge` cell, parsed by `core.numbers.parse_de_number` (`12,5`). | German decimal commas are handled by one shared function. | A quantity and unit printed as one word (`12,5m`) would fail to parse. |
+| `line_items[].unit` | **Classic:** the `ME` cell. **2026:** the `Einh.` cell. Both are kept as printed (`Stk`, `m`, `psch`). | The value is read from the column, not from a list of known units. | A narrow `ME` column with a wide unit text could put the unit's centre in the `Einzelpreis` column. |
+| `line_items[].unit_price` | **Classic:** the `Einzelpreis` cell. **2026:** the first word of the `Preis/Einh.` cell. The second word is the separate `€`. The value is positive as printed, including on credit notes. | The unit price is never recalculated. `0,152` in INV-05 is kept exactly. | **2026:** if `€` were printed before the amount, the first word would be `€` and parsing would fail. |
+| `line_items[].price_unit` | **Classic:** the `PE` cell. If it is empty, the value is `1.0`. **2026:** always `1.0`, because there is no PE column. | `x_tolerance=1.5` keeps `14,60` and `100` as separate words. With pdfplumber's default setting, they merge into `14,60100`. | **Classic:** a printed price and PE closer together than 1.5 pt would merge again. **2026:** a future PE column would be ignored until it is added to `HEADER_FIELDS_2026`. |
+| `line_items[].discount_percent` | **Classic:** the `Rab.` cell, or `null` if it is empty. **2026:** `DISCOUNT_PERCENT` (`([\d,]+) % auf`) on the `abzgl. …` row under the item. A second discount row on the same item raises an error. | In both layouts, the discount belongs to its item and is never a separate item. | **Classic:** a discount printed as a separate row raises `unexpected row`, because this layout supports only the `Rab.` column. **2026:** discount wording without `% auf` raises `discount row not understood`. |
+| `line_items[].line_total` | **Classic:** the `Gesamt` cell. A trailing minus (`225,80-`) means a negative value. **2026:** the printed `Betrag`, plus the printed negative discount amount from the discount row (`465,60 + (−13,97) = 451,63`). | **Classic:** the value is extracted as printed and never recalculated. INV-04 line 7 stays `1284.52`. **2026:** both inputs are printed values, and `apply_discount` raises an error if the discount amount is not negative. | A long right-aligned amount, such as `12.345,67`, whose centre falls left of the `Gesamt` or `Betrag` header `x0` would be placed in the previous column. |
+| `line_items[].vat_rate` | **Classic:** the `USt` cell (`19`). **2026:** the `MwSt` cell with `%` removed (`19%`). | `int()` rejects any value that is not a whole-number rate. | A rate printed as `19,0` makes `int()` raise an error. |
 
 ## Totals
 
 | Field | How it is located | Why that is robust | What would break it |
 |---|---|---|---|
-| `totals.net_by_vat_rate` | | | |
-| `totals.vat_by_vat_rate` | | | |
-| `totals.net_total` | | | |
-| `totals.vat_total` | | | |
-| `totals.gross_total` | | | |
+| `totals.net_by_vat_rate` | **Classic:** `read_totals_by_rate` reads rows that start with `Nettobetrag` and contain a separate `%` word. The rate is the word before `%`, and the amount is the last word (`Nettobetrag 19 % USt 801,47`). **2026:** this value is **derived**. `net_by_rate_from_lines` adds the line totals for each rate, because only `Summe netto` is printed. | **Classic:** values are read as printed, so INV-04 keeps `5213.22` while its lines add up to `5249.22`. **2026:** no per-rate value is printed, so this is the only value available. | **Classic:** a rate printed as `19%`, with no space, is not a separate `%` word, so the row would be skipped. **2026:** because the value is derived, V2 compares the lines with their own sum and cannot detect a line error. |
+| `totals.vat_by_vat_rate` | **Classic:** rows that start with `zzgl.` and contain `%`. The amount is the last word (`zzgl. 19 % USt auf 801,47 152,28`). **2026:** `read_vat_by_rate` reads rows like `MwSt 19% 175,81 €`. | The printed per-rate VAT amounts are used. | **2026:** any row anywhere in the document that starts with `MwSt` followed by a `…%` word, such as a note, would be read as a VAT row. |
+| `totals.net_total` | **Classic:** the sum of the printed per-rate net values. **2026:** the printed `Summe netto` amount, read by `euro_amount`. | **Classic:** there is no single printed net total, so the printed per-rate values are added and the line items are not used. **2026:** the value is printed and is independent of the derived per-rate values, so X1 checks it against the line totals. | **Classic:** if no `Nettobetrag … %` row is found, the sum of an empty dict is `0`, and no error is raised. V7 would fail it as a zero amount. |
+| `totals.vat_total` | Both layouts: the sum of `vat_by_vat_rate`. | The source values are printed. | No single printed VAT total is cross-checked. If one VAT row were missing, the total would be wrong. In that case V3 and V4 should fail. |
+| `totals.gross_total` | **Classic:** the first word after `Rechnungsbetrag` or `Gutschriftsbetrag` (`953,75`, `476,06-`). **2026:** the word before the final `€` on the `Gesamtbetrag` row. | The label depends on `document_type`, and the currency is checked on the same row. | **Classic:** a currency symbol printed before the amount (`EUR 953,75`) would make `EUR` the first word. |
 
 ## Cash discount
 
+**Classic:** `read_cash_discount` finds the first row that contains the word `Skonto` and applies one of two regexes. If the row matches neither, it raises `Skonto row not understood`. If no Skonto row exists, the result is `null`. **2026:** `Kein Skontoabzug.` gives `null`. Any other `Skonto` text in the document raises `Skonto terms in the 2026 layout are not supported`.
+
 | Field | How it is located | Why that is robust | What would break it |
 |---|---|---|---|
-| `cash_discount.percent` | | | |
-| `cash_discount.until` | | | |
-| `cash_discount.amount` | | | |
+| `cash_discount.percent` | **Classic:** `([\d,]+) % Skonto` in either regex (`2 % Skonto`). **2026:** not applicable. | Both regexes are complete patterns. A partial match is not accepted. | Different wording, such as `2 % Nachlass bei Zahlung bis …`, gives an error, not a value. |
+| `cash_discount.until` | **Classic:** `SKONTO_UNTIL_DATE` reads `bis 16.10.2026`. `SKONTO_WITHIN_DAYS` reads `innerhalb von 7 Tagen ab Rechnungsdatum` and calculates `document_date + 7 days`. For INV-04, this gives `2026-10-21`. **2026:** not applicable. | Date arithmetic uses `datetime.timedelta`. `test_skonto_days_cross_month_end` tests a deadline that crosses the end of a month. | Days counted from another date, such as `ab Lieferdatum`, would not match and would raise an error. For INV-04, the date is **derived**, not printed. |
+| `cash_discount.amount` | **Classic:** `\(= ([\d.,]+)` (`(= 19,08 EUR)`). **2026:** not applicable. | The printed amount is used and is never subtracted from any total. | An amount printed without `(= …)` would not match the regex. |
 
 ## Layout change (max. 200 words)
 
 **INV-05 is the same supplier after a layout change. What did you have to change, and how did you structure your code so that supporting the new layout did not break the old one?**
 
-TODO
+INV-05 changes almost everything: labels on the left and the address window on the right, `Rechnung Nr.` instead of `Rechnungs-Nr.`, long German dates (`19. Oktober 2026`), zero-padded positions, `€` after amounts, a different column order without PE or discount columns, discounts as separate `abzgl.` rows, and only one `Summe netto` instead of per-rate net values.
+
+I added `suppliers/kessler/layout_2026.py` as a separate parser with the same `parse(pdf)` entry point. `detect.py` checks the classic labels first and returns `layout_2026` only when `Rechnung Nr.` is printed. Otherwise it raises an error. The new labels are separate `LAYOUT_2026_*` constants in `anchors.py`, and the new columns are in `HEADER_FIELDS_2026`. The only new generic helper is `parse_de_long_date` in `core/dates.py`.
+
+The classic parser changed in one way only: `find_label`, `value_after` and `split_into_columns` moved, unchanged, from `layout_classic.py` to `core/pdf_words.py` so that both parsers could share them. The classic logic did not change. The INV-01 to INV-04 tests still pass with unchanged expected values, and `test_detection_picks_layout_per_document` checks that each document uses the correct parser.
