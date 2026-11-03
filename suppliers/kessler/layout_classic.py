@@ -130,20 +130,28 @@ def read_line_items(rows):
         return []
     columns = [(w["x0"], HEADER_FIELDS[w["text"]]) for w in header if w["text"] in HEADER_FIELDS]
 
+    table = rows[rows.index(header) + 1:]
+    # A carried-over sum from the previous page is only accepted directly under the header.
+    if table and row_text(table[0]).startswith(anchors.CARRY_OVER_FROM):
+        table = table[1:]
+
     items = []
-    for row in rows[rows.index(header) + 1:]:
-        if row[0]["text"] == anchors.NET:
-            break
+    for row in table:
+        texts = [w["text"] for w in row]
+        if texts[0] == anchors.NET or (texts[0] == anchors.CARRY_OVER and texts[1:2] != ["von"]):
+            return items
         cells = split_into_columns(row, columns)
         if cells.get("position", "").isdigit():
             items.append(make_item(cells))
-        elif list(cells) == ["description"] and items:
+        elif list(cells) == ["description"]:
             # Note line under an item (batch, reason, reference): belongs to that item's description.
+            if not items:
+                raise ValueError(f"note line with no item above it on this page: {row_text(row)}")
             items[-1]["description"] += " " + cells["description"]
         else:
-            # shortcut: discount and carry-over rows are not handled yet (none in INV-01 or INV-03)
+            # shortcut: discount rows are not handled yet (none in INV-01 to INV-03)
             raise ValueError(f"unexpected row in line-item table: {row_text(row)}")
-    return items
+    raise ValueError(f"table end not found ({anchors.NET} or {anchors.CARRY_OVER})")
 
 
 def split_into_columns(row, columns):

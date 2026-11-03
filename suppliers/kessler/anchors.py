@@ -18,6 +18,8 @@ TITLE = {"invoice": "RECHNUNG", "credit_note": "GUTSCHRIFT"}
 
 # Line-item table
 TABLE_HEADER = "Pos."
+CARRY_OVER = "Übertrag"  # last row on a page that continues on the next one
+CARRY_OVER_FROM = "Übertrag von Seite"  # first row under the header on the next page
 
 # Totals
 NET = "Nettobetrag"
