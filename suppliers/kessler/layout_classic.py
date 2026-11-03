@@ -5,7 +5,7 @@ from datetime import date, timedelta
 
 from core.dates import parse_de_date
 from core.numbers import parse_de_number
-from core.pdf_words import page_rows, row_text
+from core.pdf_words import find_label, page_rows, row_text, split_into_columns, value_after
 from suppliers.kessler import anchors
 from suppliers.kessler.columns import HEADER_FIELDS
 
@@ -65,25 +65,6 @@ def parse(pdf):
 
 
 # --- label lookup ---------------------------------------------------------
-
-def find_label(rows, label):
-    """Return (row, index of the label's last word), or (None, None) if not printed."""
-    parts = label.split()
-    for row in rows:
-        texts = [w["text"] for w in row]
-        for i in range(len(texts) - len(parts) + 1):
-            if texts[i:i + len(parts)] == parts:
-                return row, i + len(parts) - 1
-    return None, None
-
-
-def value_after(rows, label):
-    """Texts of the words to the right of the label on its row. Raises if the label is missing."""
-    row, end = find_label(rows, label)
-    if row is None:
-        raise ValueError(f"label not found: {label}")
-    return [w["text"] for w in row if w["x0"] > row[end]["x1"]]
-
 
 def optional_value(rows, label):
     row, _ = find_label(rows, label)
@@ -154,21 +135,6 @@ def read_line_items(rows):
             # shortcut: discount rows are not handled yet (none in INV-01 to INV-03)
             raise ValueError(f"unexpected row in line-item table: {row_text(row)}")
     raise ValueError(f"table end not found ({anchors.NET} or {anchors.CARRY_OVER})")
-
-
-def split_into_columns(row, columns):
-    """Assign each word to the column whose range contains the word's centre.
-    A column runs from its header's x0 to the next header's x0."""
-    cells = {}
-    for word in row:
-        centre = (word["x0"] + word["x1"]) / 2
-        field = None
-        for x0, name in columns:
-            if centre >= x0:
-                field = name
-        if field:
-            cells[field] = (cells[field] + " " + word["text"]) if field in cells else word["text"]
-    return cells
 
 
 def make_item(cells):

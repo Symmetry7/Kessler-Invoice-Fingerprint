@@ -33,3 +33,21 @@ SKONTO = "Skonto"
 
 # Footer
 VAT_ID = "USt-IdNr."
+
+
+# --- 2026 layout (labels on the left, address window on the right) ---------
+LAYOUT_2026_NUMBER = "Rechnung Nr."  # also used by detect.py
+LAYOUT_2026_TITLE = "Rechnung"  # a row with only this word
+LAYOUT_2026_DATE = "Rechnungsdatum"
+LAYOUT_2026_SERVICE_DATE = "Lieferdatum"
+LAYOUT_2026_CUSTOMER_NUMBER = "Kundennummer"
+LAYOUT_2026_ORDER_REFERENCE = "Bestellnummer"
+LAYOUT_2026_DELIVERY_NOTE = "Lieferschein"
+LAYOUT_2026_TABLE_HEADER = "Pos"
+LAYOUT_2026_DISCOUNT = "abzgl."  # first word of a discount row under an item
+LAYOUT_2026_NET = "Summe netto"  # one net total for all rates, ends the table
+LAYOUT_2026_VAT = "MwSt"
+LAYOUT_2026_GROSS = "Gesamtbetrag"
+LAYOUT_2026_CURRENCY_SYMBOL = "€"
+LAYOUT_2026_TERMS = "Zahlungsziel:"
+LAYOUT_2026_NO_SKONTO = "Kein Skontoabzug."

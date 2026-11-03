@@ -19,3 +19,37 @@ def page_rows(page):
 
 def row_text(row):
     return " ".join(w["text"] for w in row)
+
+
+def find_label(rows, label):
+    """Return (row, index of the label's last word), or (None, None) if not printed."""
+    parts = label.split()
+    for row in rows:
+        texts = [w["text"] for w in row]
+        for i in range(len(texts) - len(parts) + 1):
+            if texts[i:i + len(parts)] == parts:
+                return row, i + len(parts) - 1
+    return None, None
+
+
+def value_after(rows, label):
+    """Texts of the words to the right of the label on its row. Raises if the label is missing."""
+    row, end = find_label(rows, label)
+    if row is None:
+        raise ValueError(f"label not found: {label}")
+    return [w["text"] for w in row if w["x0"] > row[end]["x1"]]
+
+
+def split_into_columns(row, columns):
+    """Assign each word to the column whose range contains the word's centre.
+    columns is a list of (header x0, field name). A column runs from its header's x0 to the next header's x0."""
+    cells = {}
+    for word in row:
+        centre = (word["x0"] + word["x1"]) / 2
+        field = None
+        for x0, name in columns:
+            if centre >= x0:
+                field = name
+        if field:
+            cells[field] = (cells[field] + " " + word["text"]) if field in cells else word["text"]
+    return cells

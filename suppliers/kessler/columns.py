@@ -13,3 +13,15 @@ HEADER_FIELDS = {
     "Gesamt": "line_total",
     "USt": "vat_rate",
 }
+
+# 2026 layout: no PE and no discount column.
+HEADER_FIELDS_2026 = {
+    "Pos": "position",
+    "Menge": "quantity",
+    "Einh.": "unit",
+    "Artikel": "article_number",
+    "Beschreibung": "description",
+    "Preis/Einh.": "unit_price",
+    "MwSt": "vat_rate",
+    "Betrag": "line_total",
+}
